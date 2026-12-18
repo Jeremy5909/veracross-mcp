@@ -1,0 +1,4 @@
+node_modules/
+session.json
+profile/
+.DS_Store
