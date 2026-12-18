@@ -12,7 +12,9 @@ Built for Brophy College Preparatory (`brophyprep`), but any Veracross school sh
 | Tool | What it does |
 | --- | --- |
 | `get_schedule` | Classes for a date (`today`, `tomorrow`, `monday`, `YYYY-MM-DD`): times, periods, rooms, teachers, rotation day |
-| `list_classes` | Classes with teacher, letter grade and percentage |
+| `list_classes` | Classes with teacher, letter grade and percentage; filter by `current`, `next` (next semester) or `past` |
+| `list_reports` | Report cards / transcripts published in the portal, newest first |
+| `download_report` | Saves a report card / transcript PDF (default: latest) to `~/Downloads` |
 | `get_class_assignments` | Assignments for one class (fuzzy name match, e.g. `calc`), filter by graded/pending/missing |
 | `analyze_grade` | Category weights and averages, plus the assignments costing the most percentage points |
 | `what_if_grade` | Projected grade after a hypothetical score |

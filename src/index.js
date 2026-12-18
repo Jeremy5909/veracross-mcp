@@ -43,11 +43,41 @@ server.registerTool(
   {
     title: "List classes and current grades",
     description:
-      "Lists the student's classes with teacher, letter grade and current percentage. " +
+      "Lists the student's classes (current, next semester, past) with teacher, letter grade and percentage. " +
       "Classes showing 0% or no grade usually have no graded work yet this term (e.g. semester-2 sections).",
+    inputSchema: {
+      term: z
+        .enum(["current", "next", "past", "all"])
+        .optional()
+        .describe("'next' = next semester's classes. Default all; each class lists its terms."),
+    },
+  },
+  wrap(({ term }) => vc.listClasses({ term }))
+);
+
+server.registerTool(
+  "list_reports",
+  {
+    title: "List report cards and transcripts",
+    description: "Lists the report cards / transcripts published in the portal, newest first.",
     inputSchema: {},
   },
-  wrap(() => vc.listClasses())
+  wrap(() => vc.listReports())
+);
+
+server.registerTool(
+  "download_report",
+  {
+    title: "Download a report card / transcript PDF",
+    description:
+      "Downloads a report card or transcript as a PDF (default: the most recent) into ~/Downloads " +
+      "and returns the file path.",
+    inputSchema: {
+      which: z.string().optional().describe("Report name or part of it, e.g. 'Q4' or 'Summer'. Default: latest."),
+      folder: z.string().optional().describe("Folder to save into. Default ~/Downloads."),
+    },
+  },
+  wrap(({ which, folder }) => vc.downloadReport(which, folder))
 );
 
 server.registerTool(

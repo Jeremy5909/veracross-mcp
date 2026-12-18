@@ -152,7 +152,9 @@ const num = (s) => {
 
 // ---------- classes ----------
 
-export async function listClasses() {
+const TERM_NAMES = { active: "current", future: "next", past: "past" };
+
+export async function listClasses({ term } = {}) {
   const html = await get(`${PORTAL}/student/overview`);
   const $ = cheerio.load(html);
   const classes = [];
@@ -164,7 +166,10 @@ export async function listClasses() {
     const allHref = el.find("a.assignments-link").attr("href") || "";
     const id = (gradeHref.match(/classes\/(\d+)/) || allHref.match(/classes\/(\d+)/) || [])[1];
     const pct = clean(el.find(".course-numeric-grade").text());
+    const listCls = el.closest("ul.course-list").attr("class") || "";
+    const listKey = Object.keys(TERM_NAMES).find((k) => listCls.split(/\s+/).includes(k));
     classes.push({
+      terms: listKey ? [TERM_NAMES[listKey]] : [],
       id: id ? Number(id) : null,
       name,
       type: clean(el.find(".course-type").text()) || null,
@@ -179,9 +184,14 @@ export async function listClasses() {
   for (const c of classes) {
     const k = `${c.id}|${c.name}`;
     const prev = byKey.get(k);
-    if (!prev || (prev.percent == null && c.percent != null)) byKey.set(k, c);
+    if (!prev) byKey.set(k, c);
+    else {
+      const terms = [...new Set([...prev.terms, ...c.terms])];
+      byKey.set(k, prev.percent == null && c.percent != null ? { ...c, terms } : { ...prev, terms });
+    }
   }
-  const out = [...byKey.values()];
+  let out = [...byKey.values()];
+  if (term && term !== "all") out = out.filter((c) => c.terms.includes(term));
   if (out.length && out.every((c) => c.percent == null && !c.letter_grade)) {
     return {
       grades_hidden: true,
@@ -192,6 +202,50 @@ export async function listClasses() {
     };
   }
   return { grades_hidden: false, classes: out };
+}
+
+// ---------- report cards / transcripts ----------
+
+export async function listReports() {
+  const html = await get(`${PORTAL}/student/academic-report-history`);
+  const $ = cheerio.load(html);
+  const seen = new Set();
+  const reports = [];
+  $('a[href*="documents.veracross.com"][href*="academic_document"]').each((_, a) => {
+    const url = $(a).attr("href");
+    const id = (url.match(/academic_document\/(\d+)/) || [])[1];
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    reports.push({ id: Number(id), name: clean($(a).text()), url, pdf_url: `${DOCS}/academic_document/${id}.pdf` });
+  });
+  // The portal lists newest first.
+  return reports;
+}
+
+/** Downloads a report card/transcript PDF to a folder (default ~/Downloads). */
+export async function downloadReport(which, dir) {
+  const reports = await listReports();
+  if (!reports.length) throw new Error("No report cards or transcripts are published in the portal.");
+  let r = reports[0];
+  if (which && !/^(latest|most recent|newest)$/i.test(which)) {
+    const q = String(which).toLowerCase();
+    r = reports.find((x) => String(x.id) === q || x.name.toLowerCase().includes(q));
+    if (!r) throw new Error(`No report matches "${which}". Available: ${reports.map((x) => x.name).join("; ")}`);
+  }
+  const c = await getContext();
+  const res = await c.request.get(r.pdf_url, { timeout: 60000 });
+  if (res.url().includes("accounts.veracross.com")) throw new NotLoggedInError();
+  const buf = await res.body();
+  if (!res.ok() || buf.subarray(0, 4).toString() !== "%PDF") {
+    throw new Error(`Veracross didn't return a PDF for "${r.name}" (HTTP ${res.status()}).`);
+  }
+  const folder = dir ? dir.replace(/^~(?=$|\/)/, os.homedir()) : path.join(os.homedir(), "Downloads");
+  fs.mkdirSync(folder, { recursive: true });
+  const safe = r.name.replace(/[^\w\s().-]+/g, "").replace(/\s+/g, " ").trim();
+  let file = path.join(folder, `Veracross - ${safe}.pdf`);
+  for (let n = 2; fs.existsSync(file); n++) file = path.join(folder, `Veracross - ${safe} (${n}).pdf`);
+  fs.writeFileSync(file, buf);
+  return { report: r.name, saved_to: file, bytes: buf.length, other_reports: reports.filter((x) => x !== r).map((x) => x.name) };
 }
 
 /** Fuzzy-match a class by name, teacher, or id. Throws with candidates if ambiguous. */
