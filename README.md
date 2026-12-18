@@ -19,31 +19,27 @@ Built for Brophy College Preparatory (`brophyprep`), but any Veracross school sh
 | `analyze_grade` | Category weights and averages, plus the assignments costing the most percentage points |
 | `what_if_grade` | Projected grade after a hypothetical score |
 | `upcoming_assignments` | Work due in the next N days across all classes, plus missing/late items |
-| `veracross_login` | Opens a Chrome window to sign in when the session expires |
+| `veracross_login` | Opens a Chrome window to sign in (local), or explains how to renew (hosted) |
 
 If the school has grades hidden (common during breaks/finals), the grade tools say so instead of failing.
 
 ## How it works
 
 - **Sign-in:** `npm run login` opens a normal Google Chrome window on the portal. You sign in yourself
-  (Google/Microsoft SSO works); the server then saves the session cookies to
-  `~/.veracross-mcp/session.json` (mode 600). It never sees your password.
-- **Data:** it reads the same pages the portal shows you, using that session in headless Chrome:
-  the class overview, each class's assignment JSON feed, the grade-detail document, and the daily
-  schedule. Requests are cached for 5 minutes and spaced out, since the portal rate-limits.
+  (Google/Microsoft SSO works), and the session cookies are saved to `~/.veracross-mcp/session.json`
+  (mode 600). It never sees your password.
+- **Data:** plain HTTPS requests with those cookies (no browser needed at runtime) to the same pages
+  the portal shows you: the class overview, each class's assignment JSON feed, the grade-detail
+  document, report-card PDFs and the daily schedule. Requests are cached for 5 minutes and spaced out,
+  since the portal rate-limits.
 
-## Setup
+## Local setup (Claude Code / Claude Desktop on your Mac)
 
-Requires Node 18+ and Google Chrome.
+Requires Node 18+ and Google Chrome (Chrome is only used to sign in).
 
 ```bash
 npm install
 npm run login
-```
-
-Claude Code:
-
-```bash
 claude mcp add -s user veracross -- node /absolute/path/to/veracross-mcp/src/index.js
 ```
 
@@ -57,14 +53,38 @@ Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_config.json
 }
 ```
 
+## Hosted setup (use it from the Claude phone app)
+
+Run the server in HTTP mode somewhere public, then add it on claude.ai as a custom connector
+(Settings → Connectors → Add custom connector). Connectors added there also appear in the phone app.
+
+1. Make a secret: `openssl rand -hex 24`.
+2. Deploy with the `Dockerfile` (or `npm run start:http`) and set:
+   - `VERACROSS_MCP_TOKEN`: the secret
+   - `PUBLIC_URL`: the server's public `https://` address
+   - a persistent volume at `/data` (so the saved session survives restarts)
+3. On your Mac, create `~/.veracross-mcp/remote.json`:
+   `{ "url": "https://your-host", "token": "<the secret>" }`
+4. Run `npm run login -- --push` to sign in and send the session to the server.
+   Run it again whenever the connector says the session expired.
+5. Add the connector URL `https://your-host/mcp/<the secret>` in claude.ai.
+
+**Keep that URL private.** Anyone who has it can read your portal data.
+
+In hosted mode, `download_report` returns a private PDF link valid for 1 hour instead of saving a
+file, and the server pings the portal every 20 minutes to keep the session from idling out.
+
 ## Configuration
 
 | Env var | Default |
 | --- | --- |
 | `VERACROSS_SCHOOL` | `brophyprep` |
 | `VERACROSS_CHROME_PATH` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` |
-| `VERACROSS_CHROME_CHANNEL` | `chrome` |
-| `VERACROSS_PROFILE_DIR` | `~/.veracross-mcp/profile` |
+| `VERACROSS_PROFILE_DIR` | `~/.veracross-mcp/profile` (Chrome profile used for sign-in) |
+| `VERACROSS_SESSION_FILE` | `~/.veracross-mcp/session.json` |
+| `VERACROSS_SESSION_B64` | Optional base64 session to seed a host with no disk |
+| `VERACROSS_TZ` | `America/Phoenix` (for "today"/"tomorrow") |
+| `VERACROSS_MCP_TOKEN`, `PUBLIC_URL`, `PORT` | Hosted mode only |
 
 ## Disclaimer
 

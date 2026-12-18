@@ -1,147 +1,109 @@
 // Veracross student-portal client.
-// Auth: a persistent Chrome profile that YOU sign into once (see login()).
-// All data requests reuse that profile's cookies via Playwright's request API,
-// so this code never sees or stores your password.
+// Uses your saved sign-in (session cookies from `npm run login`); never your password.
+// Plain HTTPS requests, no browser, so it can run on a server.
 
-import { chromium } from "playwright-core";
 import * as cheerio from "cheerio";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
+import { getJar, scheduleSave, setSession } from "./session.js";
 
 export const SCHOOL = process.env.VERACROSS_SCHOOL || "brophyprep";
 const PORTAL = `https://portals.veracross.com/${SCHOOL}/student`;
 const EMBED = `https://portals-embed.veracross.com/${SCHOOL}/student`;
 const DOCS = `https://documents.veracross.com/${SCHOOL}`;
-const PROFILE_DIR =
-  process.env.VERACROSS_PROFILE_DIR ||
-  path.join(os.homedir(), ".veracross-mcp", "profile");
-const CHROME_CHANNEL = process.env.VERACROSS_CHROME_CHANNEL || "chrome";
 const CACHE_MS = 5 * 60 * 1000;
+const UA =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
 
 export class NotLoggedInError extends Error {
   constructor() {
     super(
-      "Not signed in to Veracross (or the session expired). Call the `veracross_login` tool, " +
-        "or run `npm run login` in the veracross-mcp folder, and sign in in the window that opens."
+      "Not signed in to Veracross (or the session expired). The student needs to sign in again: " +
+        "on their Mac, run `npm run login` in the veracross-mcp folder (add `-- --push` for the hosted " +
+        "connector), or call the `veracross_login` tool when running locally."
     );
   }
 }
 
-let browser = null;
-let ctx = null; // headless context loaded with the saved session, opened lazily
 const cache = new Map();
 let lastRequest = 0;
-const STATE_FILE = path.join(path.dirname(PROFILE_DIR), "session.json");
-const CHROME_PATH =
-  process.env.VERACROSS_CHROME_PATH ||
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-async function getContext() {
-  if (ctx) return ctx;
-  if (!fs.existsSync(STATE_FILE)) throw new NotLoggedInError();
-  browser = await chromium.launch({ channel: CHROME_CHANNEL, headless: true });
-  ctx = await browser.newContext({ storageState: STATE_FILE });
-  return ctx;
+export async function close() {} // kept for callers; nothing to close without a browser
+
+/** Local sign-in: opens Chrome, saves the session. */
+export async function login(opts) {
+  const { interactiveLogin } = await import("./login.js");
+  setSession(await interactiveLogin(opts));
+  cache.clear();
+  return true;
 }
 
-export async function close() {
-  if (browser) await browser.close().catch(() => {});
-  browser = null;
-  ctx = null;
-}
-
-/**
- * Opens a NORMAL Chrome window (not automation-controlled, so Google SSO allows it)
- * on its own profile, waits for the student to sign in, then saves the session
- * cookies to ~/.veracross-mcp/session.json (readable only by you).
- */
-export async function login({ timeoutMs = 10 * 60 * 1000 } = {}) {
-  await close();
-  fs.mkdirSync(PROFILE_DIR, { recursive: true });
-  const { spawn } = await import("node:child_process");
-  const port = 9300 + Math.floor(Math.random() * 600);
-  const proc = spawn(
-    CHROME_PATH,
-    [
-      `--user-data-dir=${PROFILE_DIR}`,
-      `--remote-debugging-port=${port}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--new-window",
-      `${PORTAL}/student/overview`,
-    ],
-    { stdio: "ignore" }
-  );
-  let exited = false;
-  proc.on("exit", () => (exited = true));
-
-  let cdp = null;
-  try {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline && !exited) {
-      await new Promise((r) => setTimeout(r, 2500));
-      try {
-        cdp ??= await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-        const c = cdp.contexts()[0];
-        const res = await c.request.get(`${PORTAL}/student/overview`, { timeout: 15000 });
-        const body = await res.text();
-        if (res.ok() && !res.url().includes("accounts.veracross.com") && body.includes("course-list-item")) {
-          await c.storageState({ path: STATE_FILE });
-          fs.chmodSync(STATE_FILE, 0o600);
-          cache.clear();
-          return true;
-        }
-      } catch {
-        cdp = null; // Chrome still starting, or mid-redirect; keep waiting
-      }
+/** Fetch with the saved cookies, following redirects manually so cookies land on the right domain. */
+async function fetchRaw(url, { accept } = {}) {
+  const jar = getJar();
+  if (!jar) throw new NotLoggedInError();
+  let current = url;
+  for (let hop = 0; hop < 10; hop++) {
+    const cookie = await jar.getCookieString(current);
+    const res = await fetch(current, {
+      redirect: "manual",
+      headers: { "user-agent": UA, ...(cookie ? { cookie } : {}), ...(accept ? { accept } : {}) },
+      signal: AbortSignal.timeout(30000),
+    });
+    const setCookies = res.headers.getSetCookie?.() || [];
+    for (const sc of setCookies) await jar.setCookie(sc, current, { ignoreError: true });
+    if (setCookies.length) scheduleSave();
+    if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
+      current = new URL(res.headers.get("location"), current).href;
+      if (current.includes("accounts.veracross.com")) throw new NotLoggedInError();
+      continue;
     }
-    throw new Error(
-      exited
-        ? "The sign-in window was closed before sign-in finished. Run the login again."
-        : "Timed out waiting for sign-in."
-    );
-  } finally {
-    if (!exited) proc.kill();
+    return { status: res.status, url: current, res };
   }
+  throw new Error(`Too many redirects for ${url}`);
 }
 
-async function get(url, { json = false } = {}) {
+async function get(url, { json = false, fresh = false } = {}) {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.t < CACHE_MS) return hit.v;
+  if (!fresh && hit && Date.now() - hit.t < CACHE_MS) return hit.v;
 
-  const c = await getContext();
   // Be gentle: the portal rate-limits (HTTP 429).
   for (let attempt = 0; attempt < 3; attempt++) {
     const wait = 350 - (Date.now() - lastRequest);
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     lastRequest = Date.now();
-    const res = await c.request.get(url, {
-      headers: json ? { accept: "application/json" } : {},
-      timeout: 30000,
-    });
-    if (res.status() === 429) {
+    const { status, res } = await fetchRaw(url, { accept: json ? "application/json" : undefined });
+    if (status === 429) {
       await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
       continue;
     }
-    const finalUrl = res.url();
-    if (finalUrl.includes("accounts.veracross.com") || res.status() === 401) {
-      throw new NotLoggedInError();
-    }
-    if (!res.ok()) throw new Error(`Veracross returned HTTP ${res.status()} for ${url}`);
+    if (status === 401) throw new NotLoggedInError();
+    if (status < 200 || status >= 300) throw new Error(`Veracross returned HTTP ${status} for ${url}`);
+    const text = await res.text();
     let v;
     if (json) {
-      const text = await res.text();
       if (text.trimStart().startsWith("<")) throw new NotLoggedInError();
       v = JSON.parse(text);
     } else {
-      v = await res.text();
+      v = text;
       if (/Please log in\./.test(v) && /portals\/login/.test(v)) throw new NotLoggedInError();
     }
     cache.set(url, { t: Date.now(), v });
     return v;
   }
   throw new Error("Veracross is rate-limiting requests (HTTP 429). Try again in a minute.");
+}
+
+/** Touch the portal so the session doesn't idle out. Returns true if still signed in. */
+export async function keepAlive() {
+  try {
+    const html = await get(`${PORTAL}/student/overview`, { fresh: true });
+    return html.includes("course-list-item");
+  } catch (e) {
+    if (e instanceof NotLoggedInError) return false;
+    throw e;
+  }
 }
 
 const clean = (s) => (s || "").replace(/\s+/g, " ").trim();
@@ -222,8 +184,8 @@ export async function listReports() {
   return reports;
 }
 
-/** Downloads a report card/transcript PDF to a folder (default ~/Downloads). */
-export async function downloadReport(which, dir) {
+/** Fetches a report card/transcript PDF. Returns { report, buf, others }. */
+export async function fetchReportPdf(which) {
   const reports = await listReports();
   if (!reports.length) throw new Error("No report cards or transcripts are published in the portal.");
   let r = reports[0];
@@ -232,20 +194,24 @@ export async function downloadReport(which, dir) {
     r = reports.find((x) => String(x.id) === q || x.name.toLowerCase().includes(q));
     if (!r) throw new Error(`No report matches "${which}". Available: ${reports.map((x) => x.name).join("; ")}`);
   }
-  const c = await getContext();
-  const res = await c.request.get(r.pdf_url, { timeout: 60000 });
-  if (res.url().includes("accounts.veracross.com")) throw new NotLoggedInError();
-  const buf = await res.body();
-  if (!res.ok() || buf.subarray(0, 4).toString() !== "%PDF") {
-    throw new Error(`Veracross didn't return a PDF for "${r.name}" (HTTP ${res.status()}).`);
+  const { status, res } = await fetchRaw(r.pdf_url);
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (status !== 200 || buf.subarray(0, 4).toString() !== "%PDF") {
+    throw new Error(`Veracross didn't return a PDF for "${r.name}" (HTTP ${status}).`);
   }
+  return { report: r, buf, others: reports.filter((x) => x !== r).map((x) => x.name) };
+}
+
+/** Downloads a report card/transcript PDF to a folder (default ~/Downloads). */
+export async function downloadReport(which, dir) {
+  const { report: r, buf, others } = await fetchReportPdf(which);
   const folder = dir ? dir.replace(/^~(?=$|\/)/, os.homedir()) : path.join(os.homedir(), "Downloads");
   fs.mkdirSync(folder, { recursive: true });
   const safe = r.name.replace(/[^\w\s().-]+/g, "").replace(/\s+/g, " ").trim();
   let file = path.join(folder, `Veracross - ${safe}.pdf`);
   for (let n = 2; fs.existsSync(file); n++) file = path.join(folder, `Veracross - ${safe} (${n}).pdf`);
   fs.writeFileSync(file, buf);
-  return { report: r.name, saved_to: file, bytes: buf.length, other_reports: reports.filter((x) => x !== r).map((x) => x.name) };
+  return { report: r.name, saved_to: file, bytes: buf.length, other_reports: others };
 }
 
 /** Fuzzy-match a class by name, teacher, or id. Throws with candidates if ambiguous. */

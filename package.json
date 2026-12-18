@@ -1,6 +1,6 @@
 {
   "name": "veracross-mcp",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "MCP server for the Brophy Veracross student portal: schedule, grades, assignments.",
   "type": "module",
   "bin": {
@@ -8,12 +8,17 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "start:http": "node src/index.js --http",
     "login": "node src/index.js --login"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
     "cheerio": "^1.2.0",
     "playwright-core": "^1.66.1",
+    "tough-cookie": "^6.1.1",
     "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
