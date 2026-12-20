@@ -270,7 +270,12 @@ export async function getAssignments(cls) {
 
 // ---------- schedule ----------
 
-const TZ = (typeof process !== "undefined" && process.env?.VERACROSS_TZ) || "America/Phoenix";
+// School time zone for "today"/"tomorrow". Defaults to this computer's zone (on Cloudflare,
+// set the VERACROSS_TZ variable, since Workers run on UTC).
+const TZ =
+  (typeof process !== "undefined" && process.env?.VERACROSS_TZ) ||
+  Intl.DateTimeFormat().resolvedOptions().timeZone ||
+  "UTC";
 
 /** Today's date (YYYY-MM-DD) in the school's time zone, independent of the server's clock. */
 function todayInSchoolTz() {

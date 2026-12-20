@@ -11,3 +11,8 @@ it("rejects MCP requests without the secret", async () => {
 	const response = await exports.default.fetch("https://example.com/mcp/wrong-token", { method: "POST" });
 	expect([401, 500]).toContain(response.status);
 });
+
+it("exposes school settings to the shared code via process.env", () => {
+	expect(process.env.VERACROSS_SCHOOL).toBeTruthy();
+	expect(process.env.VERACROSS_TZ).toBeTruthy();
+});

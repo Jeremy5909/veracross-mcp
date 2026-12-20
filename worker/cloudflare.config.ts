@@ -18,6 +18,10 @@ export default defineConfig({
 			SESSION: bindings.kv(),
 			// Secret in the connector URL; set with `cf workers secrets update`.
 			MCP_TOKEN: bindings.secret(),
+			// Your school's code: the part of your portal link after "portals.veracross.com/".
+			VERACROSS_SCHOOL: bindings.text("brophyprep"),
+			// Your school's time zone, for "today"/"tomorrow" (Workers run on UTC).
+			VERACROSS_TZ: bindings.text("America/Phoenix"),
 		},
 		triggers: [triggers.scheduled({ schedule: "*/20 * * * *" })],
 	},

@@ -4,7 +4,6 @@
 //   node src/index.js --http          HTTP connector (hosted; see README)
 //   node src/index.js --login         sign in on this Mac
 //   node src/index.js --login --push  sign in, then send the session to the hosted connector
-process.env.TZ ||= process.env.VERACROSS_TZ || "America/Phoenix"; // "today"/"tomorrow" in school time
 
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { buildServer } from "./tools.js";

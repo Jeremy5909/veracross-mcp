@@ -1,11 +1,54 @@
 # veracross-mcp
 
-An [MCP](https://modelcontextprotocol.io) server that lets Claude (or any MCP client) read a student's
-**Veracross** portal: daily schedule, classes and grades, assignments, and a grade breakdown that
-shows what's pulling a grade down.
+Ask Claude about your **Veracross** student portal: *"What's my schedule tomorrow?"*, *"What's due this
+week?"*, *"What's bringing my calc grade down?"*, *"Download my latest report card."*
 
-Built for Brophy College Preparatory (`brophyprep`), but any Veracross school should work by setting
-`VERACROSS_SCHOOL`.
+An unofficial [MCP](https://modelcontextprotocol.io) server. It works with any Veracross school, and
+you sign in yourself in a normal Chrome window, so it never sees your password.
+
+**You need:** a Mac, [Google Chrome](https://www.google.com/chrome/), [Node.js 18+](https://nodejs.org),
+and [Claude Code](https://claude.com/claude-code) or the Claude desktop app.
+
+## Install with Claude (easiest)
+
+Open Claude Code and paste this, with your portal link filled in:
+
+```text
+Install the Veracross MCP server from https://github.com/Jeremy5909/veracross-mcp for me.
+My Veracross student portal link is: PASTE_YOUR_PORTAL_LINK_HERE
+
+1. Clone the repo into ~/veracross-mcp and run `npm install` there.
+2. My school code is the part of my portal link right after "portals.veracross.com/"
+   (for example "brophyprep"). Use it as VERACROSS_SCHOOL below.
+3. Run `VERACROSS_SCHOOL=<school code> npm run login` in ~/veracross-mcp, in the background.
+   A Chrome window will open and I'll sign in myself. Never ask for or type my password.
+   Wait until the command finishes.
+4. Register the server for Claude Code:
+   `claude mcp add -s user veracross -e VERACROSS_SCHOOL=<school code> -- <absolute path to node> <absolute path to ~/veracross-mcp/src/index.js>`
+5. Also add it to the Claude desktop app: in ~/Library/Application Support/Claude/claude_desktop_config.json,
+   add "veracross" under "mcpServers" with the same command, args and VERACROSS_SCHOOL env var
+   (back the file up first and keep everything else in it unchanged).
+6. Test it by calling get_schedule for today and tell me what you got.
+   Then remind me to fully quit and reopen the Claude desktop app.
+```
+
+## Install by hand
+
+```bash
+git clone https://github.com/Jeremy5909/veracross-mcp.git ~/veracross-mcp
+cd ~/veracross-mcp
+npm install
+VERACROSS_SCHOOL=yourschool npm run login    # sign in in the Chrome window that opens
+claude mcp add -s user veracross -e VERACROSS_SCHOOL=yourschool -- "$(which node)" ~/veracross-mcp/src/index.js
+```
+
+Replace `yourschool` with the part of your portal link after `portals.veracross.com/`.
+For the Claude desktop app, see [Local setup](#local-setup-claude-code--claude-desktop-on-your-mac).
+
+**Signed out later?** Run `VERACROSS_SCHOOL=yourschool npm run login` again, or just ask Claude to sign
+you in (it opens the same Chrome window).
+
+**Want it on your phone?** See [Hosted setup on Cloudflare Workers](#hosted-setup-on-cloudflare-workers-use-it-from-the-claude-phone-app).
 
 ## Tools
 
@@ -63,6 +106,7 @@ connector); connectors added there also appear in the phone app.
 ```bash
 npm install && (cd worker && npm install)
 cd worker
+# edit cloudflare.config.ts: set VERACROSS_SCHOOL and VERACROSS_TZ for your school
 echo "{\"MCP_TOKEN\":\"$(openssl rand -hex 32)\"}" > secrets.json   # keep this secret
 cf deploy --secrets-file secrets.json                                   # creates the KV namespace too
 rm secrets.json
@@ -85,15 +129,16 @@ if you'd rather host it elsewhere.
 
 | Env var | Default |
 | --- | --- |
-| `VERACROSS_SCHOOL` | `brophyprep` |
+| `VERACROSS_SCHOOL` | `brophyprep` (the part of your portal link after `portals.veracross.com/`) |
 | `VERACROSS_CHROME_PATH` | `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome` |
 | `VERACROSS_PROFILE_DIR` | `~/.veracross-mcp/profile` (Chrome profile used for sign-in) |
 | `VERACROSS_SESSION_FILE` | `~/.veracross-mcp/session.json` |
 | `VERACROSS_SESSION_B64` | Optional base64 session to seed a host with no disk |
-| `VERACROSS_TZ` | `America/Phoenix` (for "today"/"tomorrow") |
+| `VERACROSS_TZ` | Your computer's time zone (for "today"/"tomorrow"); on Cloudflare, set it in `worker/cloudflare.config.ts` |
 | `VERACROSS_MCP_TOKEN`, `PUBLIC_URL`, `PORT` | Node HTTP mode only (the Worker uses the `MCP_TOKEN` secret) |
 
 ## Disclaimer
 
-Unofficial; not affiliated with Veracross. It reads only your own data through your own session.
+Unofficial; not affiliated with Veracross. Built and tested at one school; other schools' portals
+may be set up differently, so some tools might need tweaks. It reads only your own data through your own session.
 Portal pages can change without notice and break parsing.
