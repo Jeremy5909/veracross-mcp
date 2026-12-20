@@ -81,9 +81,9 @@ export async function startHttp() {
 
       // Session upload from `npm run login -- --push`.
       if (parts[0] === "session") {
-        if (req.method === "GET") return send(res, 200, { has_session: hasSession(), signed_in: await vc.keepAlive() });
+        if (req.method === "GET") return send(res, 200, { has_session: await hasSession(), signed_in: await vc.keepAlive() });
         if (req.method !== "POST") return send(res, 405, { error: "Method not allowed" });
-        setSession(await readBody(req));
+        await setSession(await readBody(req));
         const ok = await vc.keepAlive();
         return send(res, ok ? 200 : 400, { signed_in: ok });
       }
@@ -114,7 +114,7 @@ export async function startHttp() {
 
   // Keep the Veracross session warm so it doesn't idle out.
   setInterval(async () => {
-    if (!hasSession()) return;
+    if (!(await hasSession())) return;
     try {
       const ok = await vc.keepAlive();
       if (!ok) console.warn("Veracross session expired; run `npm run login -- --push` on your Mac.");

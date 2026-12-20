@@ -5,8 +5,9 @@ import * as vc from "./veracross.js";
 /**
  * Builds the MCP server with all tools.
  * remote: true when served over HTTP (no local files, no Chrome); then makeDownloadLink(buf, name) -> url.
+ * login: local only; opens Chrome for sign-in (kept out of this module so hosted builds skip Playwright).
  */
-export function buildServer({ remote = false, makeDownloadLink } = {}) {
+export function buildServer({ remote = false, makeDownloadLink, login } = {}) {
   const server = new McpServer({ name: "veracross", version: "2.0.0" });
 
   const ok = (data) => ({ content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
@@ -38,7 +39,7 @@ export function buildServer({ remote = false, makeDownloadLink } = {}) {
             "picks up the new session immediately.",
         };
       }
-      await vc.login();
+      await login();
       return { signed_in: true };
     })
   );
@@ -91,7 +92,7 @@ export function buildServer({ remote = false, makeDownloadLink } = {}) {
       const { report, buf, others } = await vc.fetchReportPdf(which);
       return {
         report: report.name,
-        download_url: makeDownloadLink(buf, `Veracross - ${report.name}.pdf`),
+        download_url: await makeDownloadLink(buf, `Veracross - ${report.name}.pdf`),
         expires_in: "1 hour",
         other_reports: others,
       };

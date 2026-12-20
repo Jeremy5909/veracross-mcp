@@ -22,7 +22,7 @@ export async function runLoginCli({ push }) {
 
   console.log("A Chrome window is opening. Sign in to Veracross there; it closes by itself when done.");
   const state = await interactiveLogin();
-  setSession(state);
+  await setSession(state);
   console.log("Signed in. Session saved to ~/.veracross-mcp/session.json.");
 
   if (remote) {

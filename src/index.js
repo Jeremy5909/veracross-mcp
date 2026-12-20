@@ -19,7 +19,11 @@ if (args.includes("--login")) {
   const { startHttp } = await import("./http.js");
   await startHttp();
 } else {
-  const server = buildServer();
+  const login = async () => {
+    const [{ interactiveLogin }, { setSession }] = await Promise.all([import("./login.js"), import("./session.js")]);
+    await setSession(await interactiveLogin());
+  };
+  const server = buildServer({ login });
   process.stdin.on("close", () => process.exit(0));
   await server.connect(new StdioServerTransport());
 }

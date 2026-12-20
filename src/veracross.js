@@ -2,11 +2,8 @@
 // Uses your saved sign-in (session cookies from `npm run login`); never your password.
 // Plain HTTPS requests, no browser, so it can run on a server.
 
-import * as cheerio from "cheerio";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { getJar, scheduleSave, setSession } from "./session.js";
+import * as cheerio from "cheerio/slim";
+import { getJar, markDirty } from "./session.js";
 
 export const SCHOOL = process.env.VERACROSS_SCHOOL || "brophyprep";
 const PORTAL = `https://portals.veracross.com/${SCHOOL}/student`;
@@ -31,17 +28,9 @@ let lastRequest = 0;
 
 export async function close() {} // kept for callers; nothing to close without a browser
 
-/** Local sign-in: opens Chrome, saves the session. */
-export async function login(opts) {
-  const { interactiveLogin } = await import("./login.js");
-  setSession(await interactiveLogin(opts));
-  cache.clear();
-  return true;
-}
-
 /** Fetch with the saved cookies, following redirects manually so cookies land on the right domain. */
 async function fetchRaw(url, { accept } = {}) {
-  const jar = getJar();
+  const jar = await getJar();
   if (!jar) throw new NotLoggedInError();
   let current = url;
   for (let hop = 0; hop < 10; hop++) {
@@ -53,7 +42,7 @@ async function fetchRaw(url, { accept } = {}) {
     });
     const setCookies = res.headers.getSetCookie?.() || [];
     for (const sc of setCookies) await jar.setCookie(sc, current, { ignoreError: true });
-    if (setCookies.length) scheduleSave();
+    if (setCookies.length) markDirty();
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       current = new URL(res.headers.get("location"), current).href;
       if (current.includes("accounts.veracross.com")) throw new NotLoggedInError();
@@ -204,6 +193,7 @@ export async function fetchReportPdf(which) {
 
 /** Downloads a report card/transcript PDF to a folder (default ~/Downloads). */
 export async function downloadReport(which, dir) {
+  const [os, path, fs] = await Promise.all([import("node:os"), import("node:path"), import("node:fs")]);
   const { report: r, buf, others } = await fetchReportPdf(which);
   const folder = dir ? dir.replace(/^~(?=$|\/)/, os.homedir()) : path.join(os.homedir(), "Downloads");
   fs.mkdirSync(folder, { recursive: true });
@@ -280,22 +270,34 @@ export async function getAssignments(cls) {
 
 // ---------- schedule ----------
 
+const TZ = (typeof process !== "undefined" && process.env?.VERACROSS_TZ) || "America/Phoenix";
+
+/** Today's date (YYYY-MM-DD) in the school's time zone, independent of the server's clock. */
+function todayInSchoolTz() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(
+    new Date()
+  );
+}
+const addDays = (ymd, n) => {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+
 export function resolveDate(input) {
-  const now = new Date();
-  const fmt = (d) =>
-    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  if (!input || /^today$/i.test(input)) return fmt(now);
-  if (/^tomorrow$/i.test(input)) return fmt(new Date(now.getTime() + 864e5));
-  if (/^yesterday$/i.test(input)) return fmt(new Date(now.getTime() - 864e5));
+  const today = todayInSchoolTz();
+  if (!input || /^today$/i.test(input)) return today;
+  if (/^tomorrow$/i.test(input)) return addDays(today, 1);
+  if (/^yesterday$/i.test(input)) return addDays(today, -1);
   const days = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
   const di = days.indexOf(String(input).toLowerCase().replace(/^next\s+/, ""));
   if (di >= 0) {
-    let delta = (di - now.getDay() + 7) % 7 || 7;
-    return fmt(new Date(now.getTime() + delta * 864e5));
+    const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
+    return addDays(today, (di - dow + 7) % 7 || 7);
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(input)) return input;
   const d = new Date(input);
-  if (!isNaN(d)) return fmt(d);
+  if (!isNaN(d)) return d.toISOString().slice(0, 10);
   throw new Error(`Can't understand date "${input}". Use YYYY-MM-DD, today, tomorrow, or a weekday.`);
 }
 
@@ -543,7 +545,7 @@ const round2 = (x) => Math.round(x * 100) / 100;
 export async function upcomingAndMissing(days = 7) {
   const classes = (await listClasses()).classes.filter((c) => c.id);
   const today = resolveDate("today");
-  const end = resolveDate(new Date(Date.now() + days * 864e5).toISOString().slice(0, 10));
+  const end = addDays(today, days);
   const upcoming = [];
   const missing = [];
   for (const cls of classes) {
